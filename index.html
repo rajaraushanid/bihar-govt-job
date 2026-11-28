@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bihar Govt Jobs - Official Auto-Updated Portal</title>
+  <title>Bihar Govt Jobs - Permanent & Contractual Auto-Updated Portal</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-gray-50 text-gray-800 font-sans">
@@ -11,18 +11,35 @@
   <header class="bg-blue-900 text-white py-6 shadow">
     <div class="max-w-4xl mx-auto px-4">
       <h1 class="text-2xl font-bold">Bihar Govt Jobs Portal</h1>
-      <p class="text-blue-200 text-sm mt-1">Direct Official Notices • Zero Spam • Auto-Updated</p>
+      <p class="text-blue-200 text-sm mt-1">Permanent & Contractual (Samvida) • Direct Official Notices • Auto-Updated</p>
     </div>
   </header>
 
   <main class="max-w-4xl mx-auto px-4 py-6">
+    <!-- Search Bar -->
     <input
       type="text"
       id="searchInput"
-      placeholder="Search job, admit card, result (e.g., TRE, Clerk, BPSC)..."
-      class="w-full p-3 mb-6 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+      placeholder="Search job, admit card, result (e.g., BPSC, JEEViKA, DEO, Police)..."
+      class="w-full p-3 mb-4 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
     />
 
+    <!-- Category Filter Buttons -->
+    <div class="flex flex-wrap gap-2 mb-3" id="categoryFilters">
+      <button onclick="setCategory('All')" data-cat="All" class="cat-btn bg-blue-700 text-white px-4 py-1.5 rounded-full text-sm font-medium">All Jobs</button>
+      <button onclick="setCategory('Permanent')" data-cat="Permanent" class="cat-btn bg-white text-gray-700 border border-gray-300 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-gray-100">Permanent</button>
+      <button onclick="setCategory('Contractual')" data-cat="Contractual" class="cat-btn bg-white text-gray-700 border border-gray-300 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-gray-100">Contractual (Samvida)</button>
+    </div>
+
+    <!-- Source Filter Dropdown + Count -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-5 text-sm">
+      <select id="sourceFilter" class="border border-gray-300 rounded-md px-3 py-1.5 bg-white text-gray-700">
+        <option value="All">All Departments / Boards</option>
+      </select>
+      <span id="jobCount" class="text-gray-500 font-medium"></span>
+    </div>
+
+    <!-- Jobs List -->
     <div id="jobsList" class="space-y-4">
       <p class="text-gray-500">Loading latest notices...</p>
     </div>
@@ -30,16 +47,56 @@
 
   <script>
     let allJobs = [];
+    let selectedCategory = "All";
 
     async function loadJobs() {
       try {
-        const res = await fetch("jobs.json");
+        const res = await fetch("jobs.json?t=" + new Date().getTime());
         allJobs = await res.json();
-        renderJobs(allJobs);
+        populateSources(allJobs);
+        applyFilters();
       } catch (err) {
         document.getElementById("jobsList").innerHTML =
           '<p class="text-red-500">Data load nahi ho paya. Pehle scraper.py run karein.</p>';
       }
+    }
+
+    function populateSources(jobs) {
+      const select = document.getElementById("sourceFilter");
+      const sources = [...new Set(jobs.map(j => j.source))];
+      sources.forEach(src => {
+        const opt = document.createElement("option");
+        opt.value = src;
+        opt.textContent = src;
+        select.appendChild(opt);
+      });
+    }
+
+    function setCategory(cat) {
+      selectedCategory = cat;
+      document.querySelectorAll(".cat-btn").forEach(btn => {
+        if (btn.dataset.cat === cat) {
+          btn.className = "cat-btn bg-blue-700 text-white px-4 py-1.5 rounded-full text-sm font-medium";
+        } else {
+          btn.className = "cat-btn bg-white text-gray-700 border border-gray-300 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-gray-100";
+        }
+      });
+      applyFilters();
+    }
+
+    function applyFilters() {
+      const q = document.getElementById("searchInput").value.toLowerCase();
+      const src = document.getElementById("sourceFilter").value;
+
+      const filtered = allJobs.filter(j => {
+        const matchCat = selectedCategory === "All" || (j.category || "Permanent") === selectedCategory;
+        const matchSrc = src === "All" || j.source === src;
+        const matchQuery = j.title.toLowerCase().includes(q) || j.source.toLowerCase().includes(q);
+        return matchCat && matchSrc && matchQuery;
+      });
+
+      document.getElementById("jobCount").textContent = `Showing ${filtered.length} notices`;
+      renderJobs(filtered);
     }
 
     function renderJobs(jobs) {
@@ -49,28 +106,33 @@
         return;
       }
 
-      container.innerHTML = jobs.map(job => `
-        <div class="bg-white p-4 rounded-lg shadow-sm border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <span class="inline-block bg-blue-100 text-blue-800 text-xs font-semibold px-2 py-0.5 rounded mb-1">${job.source}</span>
-            <h2 class="text-base font-medium text-gray-900">${job.title}</h2>
-            <p class="text-xs text-gray-400 mt-1">Updated: ${job.updated_at}</p>
+      container.innerHTML = jobs.map(job => {
+        const isContract = job.category === "Contractual";
+        const catBadge = isContract
+          ? '<span class="inline-block bg-amber-100 text-amber-800 text-xs font-semibold px-2 py-0.5 rounded">Contractual</span>'
+          : '<span class="inline-block bg-green-100 text-green-800 text-xs font-semibold px-2 py-0.5 rounded">Permanent</span>';
+
+        return `
+          <div class="bg-white p-4 rounded-lg shadow-sm border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap gap-1.5 mb-1.5">
+                <span class="inline-block bg-blue-100 text-blue-800 text-xs font-semibold px-2 py-0.5 rounded">${job.source}</span>
+                ${catBadge}
+              </div>
+              <h2 class="text-base font-medium text-gray-900">${job.title}</h2>
+              <p class="text-xs text-gray-400 mt-1">Updated: ${job.updated_at}</p>
+            </div>
+            <a href="${job.link}" target="_blank" rel="noopener noreferrer"
+               class="shrink-0 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium px-4 py-2 rounded-md text-center">
+              Official Notice ↗
+            </a>
           </div>
-          <a href="${job.link}" target="_blank" rel="noopener noreferrer"
-             class="shrink-0 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium px-4 py-2 rounded-md text-center">
-            Official Notice ↗
-          </a>
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
 
-    document.getElementById("searchInput").addEventListener("input", (e) => {
-      const q = e.target.value.toLowerCase();
-      const filtered = allJobs.filter(j =>
-        j.title.toLowerCase().includes(q) || j.source.toLowerCase().includes(q)
-      );
-      renderJobs(filtered);
-    });
+    document.getElementById("searchInput").addEventListener("input", applyFilters);
+    document.getElementById("sourceFilter").addEventListener("change", applyFilters);
 
     loadJobs();
   </script>
