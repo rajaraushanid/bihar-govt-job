@@ -2,7 +2,6 @@ import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
 import json
-import re
 import io
 import os
 import time
@@ -64,6 +63,7 @@ def ai_extract_details(title, pdf_text):
         "summary": "Official notice PDF khol kar poori jaankari dekhein."
     }
     if not api_key:
+        print("   [AI SKIP] GEMINI_API_KEY missing!")
         return fallback
 
     prompt = f"""
@@ -92,10 +92,12 @@ PDF Text: {pdf_text if pdf_text else "No PDF text available."}
             for k in fallback:
                 if k not in data or not data[k]:
                     data[k] = fallback[k]
-            time.sleep(1)  # Rate limit safety
+            time.sleep(1)
             return data
-    except Exception:
-        pass
+        else:
+            print(f"   [AI STATUS {res.status_code}] {res.text[:150]}")
+    except Exception as e:
+        print(f"   [AI ERROR] {e}")
     return fallback
 
 def scrape_site(site, cache):
@@ -124,8 +126,7 @@ def scrape_site(site, cache):
                 continue
             seen.add(full_url)
 
-            # Agar pehle se AI summary cached hai toh dubara API call nahi karenge
-            if full_url in cache and cache[full_url].get("summary"):
+            if full_url in cache and cache[full_url].get("summary") and "Official notice PDF khol kar" not in cache[full_url].get("summary"):
                 jobs.append(cache[full_url])
             else:
                 pdf_text = extract_pdf_text(full_url)
