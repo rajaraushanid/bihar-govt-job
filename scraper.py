@@ -4,6 +4,8 @@ from urllib.parse import urljoin
 import json
 import re
 import io
+import os
+import time
 from datetime import datetime
 import urllib3
 from pypdf import PdfReader
@@ -26,55 +28,77 @@ SITES = [
     {"name": "BELTRON", "category": "Contractual", "url": "https://bsedc.bihar.gov.in/en/news-and-events", "keywords": [".pdf", "notice", "deo", "exam", "recruit", "result", "news"]}
 ]
 
-QUAL_MAP = {
-    "10th Pass": ["10th", "matric", "मैट्रिक"],
-    "12th Pass": ["12th", "intermediate", "inter level", "इंटर"],
-    "Graduate": ["graduate", "bachelor", "b.a", "b.sc", "b.com", "स्नातक", "cgl", "officer"],
-    "Diploma / ITI": ["diploma", "iti", "polytechnic", "dresser"],
-    "B.Tech / Engg": ["b.tech", "b.e.", "engineering", "programmer"],
-    "Medical / Nursing": ["mbbs", "anm", "gnm", "bds", "dentist", "doctor", "cho", "nurse", "pharmacist"],
-    "Steno / Computer": ["stenographer", "steno", "deo", "data entry", "typist"]
-}
-
-def detect_qualification(text):
-    text_lower = text.lower()
-    found = []
-    for label, words in QUAL_MAP.items():
-        if any(w in text_lower for w in words):
-            found.append(label)
-    return ", ".join(found[:2]) if found else "Check Notice"
-
-def extract_pdf_details(url, title):
-    start_date = "Check Notice"
-    last_date = "Check Notice"
-    combined_text = title
-
-    if url.lower().endswith(".pdf"):
+def load_cache():
+    if os.path.exists("jobs.json"):
         try:
-            r = requests.get(url, headers=HEADERS, timeout=8, verify=False, stream=True)
-            # 3MB se bade PDF skip karein taaki script fast rahe
-            if int(r.headers.get("Content-Length", 0)) < 3 * 1024 * 1024:
-                reader = PdfReader(io.BytesIO(r.content))
-                pdf_text = ""
-                for page in reader.pages[:2]:
-                    pdf_text += " " + (page.extract_text() or "")
-                combined_text += " " + pdf_text
-
-                # PDF me dates dhoondhna (dd.mm.yyyy ya dd/mm/yyyy ya dd-mm-yyyy)
-                dates = re.findall(r"\b(\d{1,2}[./-]\d{1,2}[./-]202\d)\b", pdf_text)
-                unique_dates = list(dict.fromkeys(dates))
-                if len(unique_dates) >= 2:
-                    start_date = unique_dates[0]
-                    last_date = unique_dates[-1]
-                elif len(unique_dates) == 1:
-                    last_date = unique_dates[0]
+            with open("jobs.json", "r", encoding="utf-8") as f:
+                return {j["link"]: j for j in json.load(f)}
         except Exception:
             pass
+    return {}
 
-    qualification = detect_qualification(combined_text)
-    return start_date, last_date, qualification
+def extract_pdf_text(url):
+    if not url.lower().endswith(".pdf"):
+        return ""
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=8, verify=False, stream=True)
+        if int(r.headers.get("Content-Length", 0)) < 3 * 1024 * 1024:
+            reader = PdfReader(io.BytesIO(r.content))
+            text = ""
+            for page in reader.pages[:3]:
+                text += " " + (page.extract_text() or "")
+            return text[:4000].strip()
+    except Exception:
+        pass
+    return ""
 
-def scrape_site(site):
+def ai_extract_details(title, pdf_text):
+    api_key = os.getenv("GEMINI_API_KEY")
+    fallback = {
+        "start_date": "Check Notice",
+        "last_date": "Check Notice",
+        "qualification": "Check Notice",
+        "total_posts": "Check Notice",
+        "age_limit": "Check Notice",
+        "fee": "Check Notice",
+        "summary": "Official notice PDF khol kar poori jaankari dekhein."
+    }
+    if not api_key:
+        return fallback
+
+    prompt = f"""
+You are a Bihar Government Job portal assistant. Read the notice title and PDF text below and return ONLY a valid JSON object with these exact keys:
+"start_date", "last_date", "qualification", "total_posts", "age_limit", "fee", "summary"
+
+Rules:
+- If a value is not mentioned in the text, write "Check Notice".
+- Keep values short and crisp (like Sarkari Result).
+- Write "summary" in 2-3 simple Hinglish/English sentences explaining what this notice is about.
+
+Title: {title}
+PDF Text: {pdf_text if pdf_text else "No PDF text available."}
+"""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"}
+    }
+
+    try:
+        res = requests.post(url, json=payload, timeout=15)
+        if res.status_code == 200:
+            raw = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+            data = json.loads(raw)
+            for k in fallback:
+                if k not in data or not data[k]:
+                    data[k] = fallback[k]
+            time.sleep(1)  # Rate limit safety
+            return data
+    except Exception:
+        pass
+    return fallback
+
+def scrape_site(site, cache):
     jobs = []
     try:
         response = requests.get(site["url"], headers=HEADERS, timeout=15, verify=False)
@@ -85,54 +109,59 @@ def scrape_site(site):
         for link in soup.find_all("a", href=True):
             title = " ".join(link.get_text(strip=True).split())
             href = link["href"].strip()
-
             if not href or href.startswith("#") or href.lower().startswith("javascript"):
                 continue
-
             full_url = urljoin(site["url"], href)
             combined = (title + " " + full_url).lower()
-
             if any(bad in title.lower() for bad in IGNORE_WORDS):
                 continue
-
             if len(title) >= 18 and any(k in combined for k in site["keywords"]):
                 raw_links.append((title, full_url))
 
-        # Duplicate links hatakar har site se top 10 notices ke PDF scan karna
         seen = set()
         for title, full_url in raw_links:
             if full_url in seen:
                 continue
             seen.add(full_url)
 
-            start_date, last_date, qual = extract_pdf_details(full_url, title)
-            jobs.append({
-                "title": title,
-                "source": site["name"],
-                "category": site["category"],
-                "start_date": start_date,
-                "last_date": last_date,
-                "qualification": qual,
-                "link": full_url,
-                "updated_at": datetime.now().strftime("%d %b %Y, %I:%M %p")
-            })
+            # Agar pehle se AI summary cached hai toh dubara API call nahi karenge
+            if full_url in cache and cache[full_url].get("summary"):
+                jobs.append(cache[full_url])
+            else:
+                pdf_text = extract_pdf_text(full_url)
+                details = ai_extract_details(title, pdf_text)
+                jobs.append({
+                    "title": title,
+                    "source": site["name"],
+                    "category": site["category"],
+                    "start_date": details["start_date"],
+                    "last_date": details["last_date"],
+                    "qualification": details["qualification"],
+                    "total_posts": details["total_posts"],
+                    "age_limit": details["age_limit"],
+                    "fee": details["fee"],
+                    "summary": details["summary"],
+                    "link": full_url,
+                    "updated_at": datetime.now().strftime("%d %b %Y, %I:%M %p")
+                })
+
             if len(jobs) >= 10:
                 break
 
-        print(f"[OK] {site['name']}: {len(jobs)} notices mile")
+        print(f"[OK] {site['name']}: {len(jobs)} notices ready")
         return jobs
-
     except Exception as e:
-        print(f"[SKIP] {site['name']} load nahi hua: {e}")
+        print(f"[SKIP] {site['name']}: {e}")
         return []
 
 if __name__ == "__main__":
-    print("Fetching Bihar Govt Jobs + Extracting Dates & Qualification from PDFs...\n")
+    print("Fetching Bihar Govt Jobs with AI Auto-Summary...\n")
+    cache = load_cache()
     all_jobs = []
     for site in SITES:
-        all_jobs.extend(scrape_site(site))
+        all_jobs.extend(scrape_site(site, cache))
 
     if all_jobs:
         with open("jobs.json", "w", encoding="utf-8") as f:
             json.dump(all_jobs, f, indent=2, ensure_ascii=False)
-        print(f"\nDone! Total {len(all_jobs)} notices jobs.json me save ho gaye.")
+        print(f"\nDone! Total {len(all_jobs)} notices saved.")

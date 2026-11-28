@@ -20,9 +20,19 @@
     <input
       type="text"
       id="searchInput"
-      placeholder="Search job, admit card, result (e.g., BPSC, JEEViKA, DEO, Police)..."
+      placeholder="Search job, admit card, result, answer key (e.g., BPSC, JEEViKA, Police)..."
       class="w-full p-3 mb-4 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
     />
+
+    <!-- Notice Type Filter Tabs -->
+    <div class="flex flex-wrap gap-2 mb-3 pb-3 border-b border-gray-200" id="typeFilters">
+      <button onclick="setType('All')" data-type="All" class="type-btn bg-indigo-700 text-white px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium">All Notices</button>
+      <button onclick="setType('Latest Jobs')" data-type="Latest Jobs" class="type-btn bg-white text-gray-700 border border-gray-300 px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium hover:bg-gray-100">🔥 Latest Jobs</button>
+      <button onclick="setType('Admit Card')" data-type="Admit Card" class="type-btn bg-white text-gray-700 border border-gray-300 px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium hover:bg-gray-100">🪪 Admit Card / Exam</button>
+      <button onclick="setType('Results & DV')" data-type="Results & DV" class="type-btn bg-white text-gray-700 border border-gray-300 px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium hover:bg-gray-100">🏆 Results & DV</button>
+      <button onclick="setType('Answer Key')" data-type="Answer Key" class="type-btn bg-white text-gray-700 border border-gray-300 px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium hover:bg-gray-100">🔑 Answer Key</button>
+      <button onclick="setType('Other Notices')" data-type="Other Notices" class="type-btn bg-white text-gray-700 border border-gray-300 px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium hover:bg-gray-100">📢 Other Notices</button>
+    </div>
 
     <!-- Category Filter Buttons -->
     <div class="flex flex-wrap gap-2 mb-3" id="categoryFilters">
@@ -45,14 +55,48 @@
     </div>
   </main>
 
+  <!-- Details Popup Modal (Sarkari Result Style) -->
+  <div id="detailModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4" onclick="if(event.target === this) closeModal()">
+    <div class="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl relative max-h-[90vh] overflow-y-auto">
+      <button onclick="closeModal()" class="absolute top-3 right-4 text-gray-500 hover:text-black text-2xl font-bold">&times;</button>
+      <div id="modalContent"></div>
+    </div>
+  </div>
+
   <script>
     let allJobs = [];
     let selectedCategory = "All";
+    let selectedType = "All";
+
+    const OFFICIAL_WEBSITES = {
+      "BPSC": "https://bpsc.bihar.gov.in/",
+      "BSSC": "https://bssc.bihar.gov.in/",
+      "BTSC": "https://btsc.bihar.gov.in/",
+      "CSBC": "https://csbc.bihar.gov.in/",
+      "BRLPS (JEEViKA)": "https://brlps.in/",
+      "SHSB (Health)": "https://shs.bihar.gov.in/",
+      "BELTRON": "https://bsedc.bihar.gov.in/"
+    };
+
+    function getOfficialWebsite(job) {
+      if (OFFICIAL_WEBSITES[job.source]) return OFFICIAL_WEBSITES[job.source];
+      try { return new URL(job.link).origin; } catch { return job.link; }
+    }
+
+    function detectNoticeType(job) {
+      const t = (job.title + " " + job.link).toLowerCase();
+      if (t.includes("answer key") || t.includes("objection") || t.includes("provisional key") || t.includes("उत्तर कुंजी")) return "Answer Key";
+      if (t.includes("result") || t.includes("selection list") || t.includes("merit") || t.includes("document verification") || t.includes("scrutiny") || t.includes("counselling") || t.includes("dv-program") || t.includes("परीक्षाफल")) return "Results & DV";
+      if (t.includes("admit card") || t.includes("exam date") || t.includes("pst") || t.includes("pet") || t.includes("det") || t.includes("efficiency test") || t.includes("physical") || t.includes("interview") || t.includes("प्रवेश पत्र")) return "Admit Card";
+      if (t.includes("recruitment") || t.includes("vacancy") || t.includes("apply online") || t.includes("advertisement") || t.includes("career") || t.includes("bharti") || t.includes("नियोजन")) return "Latest Jobs";
+      return "Other Notices";
+    }
 
     async function loadJobs() {
       try {
         const res = await fetch("jobs.json?t=" + new Date().getTime());
-        allJobs = await res.json();
+        const data = await res.json();
+        allJobs = data.map(j => ({ ...j, noticeType: detectNoticeType(j) }));
         populateSources(allJobs);
         applyFilters();
       } catch (err) {
@@ -72,14 +116,22 @@
       });
     }
 
+    function setType(type) {
+      selectedType = type;
+      document.querySelectorAll(".type-btn").forEach(btn => {
+        btn.className = btn.dataset.type === type
+          ? "type-btn bg-indigo-700 text-white px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium"
+          : "type-btn bg-white text-gray-700 border border-gray-300 px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium hover:bg-gray-100";
+      });
+      applyFilters();
+    }
+
     function setCategory(cat) {
       selectedCategory = cat;
       document.querySelectorAll(".cat-btn").forEach(btn => {
-        if (btn.dataset.cat === cat) {
-          btn.className = "cat-btn bg-blue-700 text-white px-4 py-1.5 rounded-full text-sm font-medium";
-        } else {
-          btn.className = "cat-btn bg-white text-gray-700 border border-gray-300 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-gray-100";
-        }
+        btn.className = btn.dataset.cat === cat
+          ? "cat-btn bg-blue-700 text-white px-4 py-1.5 rounded-full text-sm font-medium"
+          : "cat-btn bg-white text-gray-700 border border-gray-300 px-4 py-1.5 rounded-full text-sm font-medium hover:bg-gray-100";
       });
       applyFilters();
     }
@@ -89,10 +141,11 @@
       const src = document.getElementById("sourceFilter").value;
 
       const filtered = allJobs.filter(j => {
+        const matchType = selectedType === "All" || j.noticeType === selectedType;
         const matchCat = selectedCategory === "All" || (j.category || "Permanent") === selectedCategory;
         const matchSrc = src === "All" || j.source === src;
         const matchQuery = j.title.toLowerCase().includes(q) || j.source.toLowerCase().includes(q);
-        return matchCat && matchSrc && matchQuery;
+        return matchType && matchCat && matchSrc && matchQuery;
       });
 
       document.getElementById("jobCount").textContent = `Showing ${filtered.length} notices`;
@@ -100,24 +153,26 @@
     }
 
     function renderJobs(jobs) {
+      window.currentFilteredJobs = jobs;
       const container = document.getElementById("jobsList");
       if (jobs.length === 0) {
-        container.innerHTML = '<p class="text-gray-500">Koi matching notice nahi mila.</p>';
+        container.innerHTML = '<p class="text-gray-500">Is filter me abhi koi notice nahi hai.</p>';
         return;
       }
 
-      container.innerHTML = jobs.map(job => {
+      container.innerHTML = jobs.map((job, idx) => {
         const isContract = job.category === "Contractual";
         const catBadge = isContract
           ? '<span class="inline-block bg-amber-100 text-amber-800 text-xs font-semibold px-2 py-0.5 rounded">Contractual</span>'
           : '<span class="inline-block bg-green-100 text-green-800 text-xs font-semibold px-2 py-0.5 rounded">Permanent</span>';
+        const siteUrl = getOfficialWebsite(job);
 
         return `
           <div class="bg-white p-4 rounded-lg shadow-sm border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="flex-1">
               <div class="flex flex-wrap gap-1.5 mb-1.5">
-                <span class="inline-block bg-blue-100 text-blue-800 text-xs font-semibold px-2 py-0.5 rounded">${job.source}</span>
-                ${catBadge}
+                <span class="inline-block bg-blue-100 text-blue-800 text-xs font-semibold px-2 py-0.5 rounded">${job.source}</span>${catBadge}
+                <span class="inline-block bg-indigo-100 text-indigo-800 text-xs font-semibold px-2 py-0.5 rounded">${job.noticeType}</span>
                 <span class="inline-block bg-purple-100 text-purple-800 text-xs font-semibold px-2 py-0.5 rounded">🎓 ${job.qualification || "Check Notice"}</span>
               </div>
               <h2 class="text-base font-medium text-gray-900">${job.title}</h2>
@@ -127,19 +182,4 @@
               </div>
               <p class="text-xs text-gray-400 mt-1">Updated: ${job.updated_at}</p>
             </div>
-            <a href="${job.link}" target="_blank" rel="noopener noreferrer"
-               class="shrink-0 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium px-4 py-2 rounded-md text-center">
-              Official Notice ↗
-            </a>
-          </div>
-        `;
-      }).join("");
-    }
-
-    document.getElementById("searchInput").addEventListener("input", applyFilters);
-    document.getElementById("sourceFilter").addEventListener("change", applyFilters);
-
-    loadJobs();
-  </script>
-</body>
-</html>
+            <div class
