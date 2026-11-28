@@ -57,4 +57,22 @@
             <p class="text-xs text-gray-400 mt-1">Updated: ${job.updated_at}</p>
           </div>
           <a href="${job.link}" target="_blank" rel="noopener noreferrer"
-             class="shrink-0 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium px-4 py-2 rounded-md
+             class="shrink-0 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium px-4 py-2 rounded-md text-center">
+            Official Notice ↗
+          </a>
+        </div>
+      `).join("");
+    }
+
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      const q = e.target.value.toLowerCase();
+      const filtered = allJobs.filter(j =>
+        j.title.toLowerCase().includes(q) || j.source.toLowerCase().includes(q)
+      );
+      renderJobs(filtered);
+    });
+
+    loadJobs();
+  </script>
+</body>
+</html>
