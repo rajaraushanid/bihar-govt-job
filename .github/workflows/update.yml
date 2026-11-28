@@ -24,6 +24,8 @@ jobs:
         run: pip install requests beautifulsoup4 pypdf
 
       - name: Run scraper
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python scraper.py
 
       - name: Commit and Push updated jobs.json
