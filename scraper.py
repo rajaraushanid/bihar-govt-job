@@ -4,6 +4,7 @@ from urllib.parse import urljoin
 import json
 import io
 import os
+import re
 import time
 from datetime import datetime
 import urllib3
@@ -46,12 +47,12 @@ def extract_pdf_text(url):
             text = ""
             for page in reader.pages[:3]:
                 text += " " + (page.extract_text() or "")
-            return text[:4000].strip()
+            return text[:3000].strip()
     except Exception:
         pass
     return ""
 
-def ai_extract_details(title, pdf_text):
+def ai_extract_details(source, title, pdf_text):
     api_key = os.getenv("GEMINI_API_KEY")
     fallback = {
         "start_date": "Check Notice",
@@ -67,33 +68,39 @@ def ai_extract_details(title, pdf_text):
         return fallback
 
     prompt = f"""
-You are a Bihar Government Job portal assistant. Read the notice title and PDF text below and return ONLY a valid JSON object with these exact keys:
+You are a Bihar Government Job portal assistant. Use Google Search to find complete, accurate, up-to-date details about this Bihar Govt notice ({source}: {title}).
+Return ONLY a valid raw JSON object (no markdown, no extra text) with these exact keys:
 "start_date", "last_date", "qualification", "total_posts", "age_limit", "fee", "summary"
 
 Rules:
-- If a value is not mentioned in the text, write "Check Notice".
-- Keep values short and crisp (like Sarkari Result).
-- Write "summary" in 2-3 simple Hinglish/English sentences explaining what this notice is about.
+- Search Google for the Advt. No. / Post name to get exact Total Posts, Qualification, Exam Date / Start Date, Last Date, Age Limit, and Fee.
+- If it is an Admit Card / Exam Date / Result notice, put the Exam Date or Release Date in "start_date" / "last_date" clearly (e.g., "Exam: 01 Dec 2026").
+- If a value truly does not exist, write "Check Notice".
+- Write "summary" in 3-4 crisp Hinglish/English sentences covering key dates, exam mode, and what candidates need to do.
 
+Source: {source}
 Title: {title}
-PDF Text: {pdf_text if pdf_text else "No PDF text available."}
+PDF Text: {pdf_text if pdf_text else "Scanned PDF or webpage link - use Google Search."}
 """
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"}
+        "tools": [{"google_search": {}}]
     }
 
     try:
-        res = requests.post(url, json=payload, timeout=15)
+        res = requests.post(url, json=payload, timeout=25)
         if res.status_code == 200:
-            raw = res.json()["candidates"][0]["content"]["parts"][0]["text"]
-            data = json.loads(raw)
-            for k in fallback:
-                if k not in data or not data[k]:
-                    data[k] = fallback[k]
-            time.sleep(1)
-            return data
+            parts = res.json()["candidates"][0]["content"]["parts"]
+            raw = "".join(p.get("text", "") for p in parts).strip()
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            if match:
+                data = json.loads(match.group(0))
+                for k in fallback:
+                    if k not in data or not data[k]:
+                        data[k] = fallback[k]
+                time.sleep(1.5)
+                return data
         else:
             print(f"   [AI STATUS {res.status_code}] {res.text[:150]}")
     except Exception as e:
@@ -126,11 +133,11 @@ def scrape_site(site, cache):
                 continue
             seen.add(full_url)
 
-            if full_url in cache and cache[full_url].get("summary") and "Official notice PDF khol kar" not in cache[full_url].get("summary"):
+            if full_url in cache and cache[full_url].get("grounded"):
                 jobs.append(cache[full_url])
             else:
                 pdf_text = extract_pdf_text(full_url)
-                details = ai_extract_details(title, pdf_text)
+                details = ai_extract_details(site["name"], title, pdf_text)
                 jobs.append({
                     "title": title,
                     "source": site["name"],
@@ -143,6 +150,7 @@ def scrape_site(site, cache):
                     "fee": details["fee"],
                     "summary": details["summary"],
                     "link": full_url,
+                    "grounded": True,
                     "updated_at": datetime.now().strftime("%d %b %Y, %I:%M %p")
                 })
 
@@ -156,7 +164,7 @@ def scrape_site(site, cache):
         return []
 
 if __name__ == "__main__":
-    print("Fetching Bihar Govt Jobs with AI Auto-Summary...\n")
+    print("Fetching Bihar Govt Jobs with AI + Google Search Grounding...\n")
     cache = load_cache()
     all_jobs = []
     for site in SITES:
